@@ -167,6 +167,14 @@ end
 ---@type integer?
 local probe_buf
 
+---The last answer of `ignores_smartcase()`, kept until the cursor moves or a
+---command line closes: the check sets an option of the probe buffer and calls
+---into it, and either one redraws the screen, and it runs on every SafeState.
+---A search command moves the cursor or closes a command line, so a new search
+---of the same pattern is checked again.
+---@type { key: string, ignores: boolean }?
+local smartcase_cache
+
 ---Whether the last search pattern ignores 'smartcase'. `*`, `#`, `g*`, and
 ---`g#` ignore it, and `n`, `N`, and 'hlsearch' keep that rule for the pattern.
 ---No option or function gives the rule. searchcount() compiles a pattern with
@@ -189,6 +197,10 @@ local function ignores_smartcase(bufnr, pattern)
         -- Without an uppercase letter, 'smartcase' changes nothing.
         return false
     end
+    local key = pattern .. "\0" .. vim.bo[bufnr].iskeyword
+    if smartcase_cache ~= nil and smartcase_cache.key == key then
+        return smartcase_cache.ignores
+    end
     if probe_buf == nil or not vim.api.nvim_buf_is_valid(probe_buf) then
         probe_buf = vim.api.nvim_create_buf(false, true)
         vim.bo[probe_buf].undolevels = -1
@@ -203,7 +215,9 @@ local function ignores_smartcase(bufnr, pattern)
         -- nothing.
         return vim.fn.searchcount({ pattern = pattern, recompute = true, maxcount = 1, timeout = 100 })
     end)
-    return ok and type(count) == "table" and (count.total or 0) > 0
+    local ignores = ok and type(count) == "table" and (count.total or 0) > 0
+    smartcase_cache = { key = key, ignores = ignores }
+    return ignores
 end
 
 ---The 'smartcase' of a request. The user types an incremental pattern, so it
@@ -757,6 +771,7 @@ function M.setup(context)
     vim.api.nvim_create_autocmd("CmdlineLeave", {
         group = group,
         callback = function(args)
+            smartcase_cache = nil
             local cmdtype = args.match
             local aborted = vim.v.event.abort == true or vim.v.event.abort == 1
             local previous = commandline
@@ -804,6 +819,9 @@ function M.setup(context)
     vim.api.nvim_create_autocmd({ "CursorMoved", "SafeState" }, {
         group = group,
         callback = function(args)
+            if args.event == "CursorMoved" then
+                smartcase_cache = nil
+            end
             sync_visibility(context, args.buf)
         end,
     })

@@ -61,4 +61,35 @@ for _, backend in ipairs({ "sync", "worker" }) do
     end
 end
 
+T["the smartcase check runs again only after the cursor moves or a command line closes"] = function()
+    local child = helpers.new_child()
+    MiniTest.finally(function()
+        helpers.stop_child(child)
+    end)
+    helpers.setup_search(child, false)
+    child.o.ignorecase = true
+    child.o.smartcase = true
+    helpers.set_lines(child, { "Foo", "foo", "FOO", "food", "Foo" })
+    child.type_keys("*")
+    expect.equality(helpers.wait_for_mark_lines(child, { 0, 1, 2, 4 }), true)
+
+    -- The check calls into its probe buffer, which redraws the screen.
+    child.lua([[
+        _G.probe_calls = 0
+        local buf_call = vim.api.nvim_buf_call
+        vim.api.nvim_buf_call = function(...)
+            _G.probe_calls = _G.probe_calls + 1
+            return buf_call(...)
+        end
+    ]])
+    for _ = 1, 5 do
+        child.api.nvim_exec_autocmds("SafeState", {})
+    end
+    expect.equality(child.lua_get("_G.probe_calls"), 0)
+
+    child.type_keys("j")
+    expect.equality(child.lua_get("_G.probe_calls"), 1)
+    expect.equality(helpers.wait_for_mark_lines(child, { 0, 1, 2, 4 }), true)
+end
+
 return T
